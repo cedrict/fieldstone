@@ -74,13 +74,20 @@ The full set of equations we wish to solve is given by
 \label{eq:temperature_}
 \end{eqnarray}
 
-Note that this presupposes that the density is not zero anywhere in the domain.
+Note that this presupposes that the density is not zero anywhere in the domain, which 
+is a reasonable assumption (true vacuum does not exist after all, and certainly not in 
+the Earth's mantle!).
+
+{\color{red} should be p-p0 in rhs }
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{The numerics}
 
-We use a mixed formulation and therefore  
-keep both velocity and pressure as unknowns. We end up having to solve 
+As is common in geodynamics, the equations above are split into two sets: a) 
+mass+momentum, b) temperature, and these are solved alternatively.
+
+For the mass and momentum equations we use a mixed formulation (see Section XX)
+and therefore keep both velocity and pressure as unknowns. We end up having to solve 
 the following system:
 \[
 \left( \begin{array}{cc}
@@ -158,7 +165,9 @@ The following measurements are carried out:
 %-----------------------
 \item The root mean square velocity (\lstinline{vrms}):
 \[
-\upnu_{rms} = \sqrt{\frac{1}{V} \int_V \upnu^2 \; dV }
+\upnu_{rms} 
+= \sqrt{\frac{1}{V} \int_V \upnu^2 \; dV }
+= \sqrt{\frac{1}{L_xL_y} \iint (u^2+v^2) \; dxdy }
 \]
 \begin{lstlisting}
     for iel in range(0,nel):

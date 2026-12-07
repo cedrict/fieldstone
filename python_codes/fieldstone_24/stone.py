@@ -81,7 +81,7 @@ def basis_functions_P(r,s,order):
 ###############################################################################
 
 cm=0.01
-year=3.154e+7
+year=365.25*3600*24
 cm_per_year=cm/year
 eps=1.e-10
 sqrt3=np.sqrt(3.)
@@ -96,6 +96,7 @@ if order==1: m_V=4 # number of V-nodes making up an element
 if order==2: m_V=9 # number of V-nodes making up an element
 if order==1: m_P=1 # number of P-nodes making up an element
 if order==2: m_P=4 # number of P-nodes making up an element
+
 ndof_V=2           # number of velocity degrees of freedom per node
 
 # allowing for argument parsing through command line
@@ -105,7 +106,7 @@ if int(len(sys.argv) == 5):
    visu = int(sys.argv[3])
    Ra   = float(sys.argv[4])
 else:
-   nelx = 64
+   nelx = 32
    nely = nelx
    visu = 0
    Ra   = 1e4 # Rayleigh number
@@ -134,6 +135,8 @@ T0=273.15       # reference temperature
 Delta_Temp=4000 # temperature difference 
 Tsurf=273.15    # reference temperature
 
+tol_ss=1e-4 # steady state tolerance
+
 kappa=hcond/rho0/hcapa
 alphaT=Di*hcapa/abs(gy)/Ly
 eta0=Di*hcapa**2*Delta_Temp*Ly**2*rho0**2/Ra/hcond
@@ -157,8 +160,8 @@ nstep=1000
 
 pnormalise=True
 
-use_BA=False
-use_EBA=True
+use_BA=True
+use_EBA=False
 
 debug=False
 
@@ -234,7 +237,7 @@ heatflux_boundary=np.zeros((nstep,5),dtype=np.float64)
 adiab_heating=np.zeros(nstep,dtype=np.float64)
 
 ###############################################################################
-# grid point setup
+#@@ velocity & pressure grid point setup
 ###############################################################################
 start=clock.time()
 
@@ -273,7 +276,7 @@ if debug: np.savetxt('grid_P.ascii',np.array([x_P,y_P]).T,header='# x,y')
 print("setup: grid points: %.3f s" % (clock.time()-start))
 
 ###############################################################################
-# connectivity
+#@@ build connectivity for V & P meshes
 ###############################################################################
 start=clock.time()
 
@@ -315,7 +318,7 @@ if order==2:
 print("setup: connectivity: %.3f s" % (clock.time()-start))
 
 ###############################################################################
-# define boundary conditions
+#@@ define boundary conditions for velocity (free slip) and temperature
 ###############################################################################
 start=clock.time()
 
@@ -344,7 +347,7 @@ for i in range(0,nn_V):
 print("setup: boundary conditions: %.3f s" % (clock.time()-start))
 
 ###############################################################################
-# nodal pressure setup
+#@@ nodal pressure setup
 ###############################################################################
 start=clock.time()
 
@@ -360,11 +363,12 @@ q_prev[:]=q[:]
 print("setup: q: %.3f s" % (clock.time()-start))
 
 ###############################################################################
-# temperature and nodal density setup
+#@@ temperature and nodal density setup
 ###############################################################################
 start=clock.time()
 
 T=np.zeros(nn_V,dtype=np.float64)
+T_prev=np.zeros(nn_V,dtype=np.float64)
 rho=np.zeros(nn_V,dtype=np.float64)
 rho_prev=np.zeros(nn_V,dtype=np.float64)
 drhodt=np.zeros(nn_V,dtype=np.float64)
@@ -374,36 +378,44 @@ for i in range(0,nn_V):
     rho[i]=rho0*(1-alphaT*(T[i]-T0)+betaT*q[i])
     
 rho_prev[:]=rho[:]
+T_prev[:]=T[:]
 
 print("setup: T,rho: %.3f s" % (clock.time()-start))
 
 ###############################################################################
-# check basis fcts/mesh by calculating areas
+#@@ check basis fcts/mesh by calculating areas
 ###############################################################################
 start=clock.time()
 
 jcb=np.zeros((2,2),dtype=np.float64)
+jcbi=np.zeros((2,2),dtype=np.float64)
 area=np.zeros(nel,dtype=np.float64) 
 
-for iel in range(0,nel):
-    for iq in range(0,nq_per_dim):
-        for jq in range(0,nq_per_dim):
-            rq=qcoords[iq]
-            sq=qcoords[jq]
-            weightq=qweights[iq]*qweights[jq]
-            N_V=basis_functions_V(rq,sq,order)
-            dNdr_V=basis_functions_V_dr(rq,sq,order)
-            dNds_V=basis_functions_V_ds(rq,sq,order)
-            jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-            jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-            jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-            jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-            jcbi=np.linalg.inv(jcb)
-            JxWq=np.linalg.det(jcb)*weightq
-            area[iel]+=JxWq
-        #end for
-    #end for
-#end for
+if True:
+   for iel in range(0,nel):
+       for iq in range(0,nq_per_dim):
+           for jq in range(0,nq_per_dim):
+               rq=qcoords[iq]
+               sq=qcoords[jq]
+               weightq=qweights[iq]*qweights[jq]
+               N_V=basis_functions_V(rq,sq,order)
+               dNdr_V=basis_functions_V_dr(rq,sq,order)
+               dNds_V=basis_functions_V_ds(rq,sq,order)
+               jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+               jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+               jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+               jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+               jcbi=np.linalg.inv(jcb)
+               JxWq=np.linalg.det(jcb)*weightq
+               #print(np.linalg.det(jcb))
+               area[iel]+=JxWq
+           #end for
+       #end for
+   #end for
+               
+jcbi[0,0]=2/hx
+jcbi[1,1]=2/hy
+jcob=hx*hy/4 #; print(jcob)
 
 print('     -> toral area/Lx/Ly=',(np.sum(area)/Lx/Ly))
 
@@ -411,9 +423,11 @@ print("compute areas: %.3f s" % (clock.time()-start))
 
 ################################################################################################
 ################################################################################################
-# TIME STEPPING
+#@@ --- TIME STEPPING ---
 ################################################################################################
 ################################################################################################
+
+conv_file=open('convergence.ascii',"w")
 
 for istep in range(0,nstep):
     print("----------------------------------")
@@ -421,7 +435,7 @@ for istep in range(0,nstep):
     print("----------------------------------")
 
     ###########################################################################
-    # build FE matrix
+    # @@ build Stokes (V,P) FE matrix
     # [ K   G+W][u]=[f]
     # [GT+Z 0  ][p] [h]
     ###########################################################################
@@ -455,12 +469,13 @@ for istep in range(0,nstep):
                 N_P=basis_functions_P(rq,sq,order)
                 dNdr_V=basis_functions_V_dr(rq,sq,order)
                 dNds_V=basis_functions_V_ds(rq,sq,order)
-                jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-                jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-                jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-                jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-                jcbi=np.linalg.inv(jcb)
-                JxWq=np.linalg.det(jcb)*weightq
+                #jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+                #jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+                #jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+                #jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+                #jcbi=np.linalg.inv(jcb)
+                #JxWq=np.linalg.det(jcb)*weightq
+                JxWq=jcob*weightq
                 dNdx_V=jcbi[0,0]*dNdr_V+jcbi[0,1]*dNds_V
                 dNdy_V=jcbi[1,0]*dNdr_V+jcbi[1,1]*dNds_V
                 rhoq=np.dot(N_V,rho[icon_V[:,iel]])              ##### use N_P to insure rho>0 ?
@@ -556,7 +571,7 @@ for istep in range(0,nstep):
     print("build FE matrix: %.3f s" % (clock.time()-start))
 
     ###############################################################################
-    # solve system
+    # @@ solve system
     ###############################################################################
     start=clock.time()
 
@@ -565,7 +580,7 @@ for istep in range(0,nstep):
     print("solve time: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # put solution (u,v,p) into separate arrays
+    # @@ put solution (u,v,p) into separate arrays
     ###########################################################################
     start=clock.time()
 
@@ -586,7 +601,7 @@ for istep in range(0,nstep):
     print("split solution vector in u,v,p: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # compute time step value 
+    # @@ compute time step value with CFL condition 
     ###########################################################################
     start=clock.time()
 
@@ -606,7 +621,7 @@ for istep in range(0,nstep):
     print("compute timestep: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # normalise pressure
+    # @@ normalise pressure
     ###########################################################################
     start=clock.time()
 
@@ -622,11 +637,12 @@ for istep in range(0,nstep):
                    pq=np.dot(N_P,p[icon_P[:,iel]])
                    dNdr_V=basis_functions_V_dr(rq,sq,order)
                    dNds_V=basis_functions_V_ds(rq,sq,order)
-                   jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-                   jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-                   jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-                   jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-                   JxWq=np.linalg.det(jcb)*weightq
+                   #jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+                   #jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+                   #jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+                   #jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+                   #JxWq=np.linalg.det(jcb)*weightq
+                   JxWq=jcob*weightq
                    int_p+=pq*JxWq
                #end for jq
            #end for iq
@@ -646,7 +662,7 @@ for istep in range(0,nstep):
     print("normalise pressure: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # compute nodal pressure
+    # @@ compute nodal pressure q (presure on V mesh)
     ###########################################################################
     start=clock.time()
 
@@ -683,7 +699,7 @@ for istep in range(0,nstep):
     print("compute nodal pressure q: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # build FE matrix for Temperature 
+    # @@ build FE matrix for Temperature 
     ###########################################################################
     start=clock.time()
 
@@ -698,7 +714,7 @@ for istep in range(0,nstep):
         Ka=np.zeros((m_V,m_V),dtype=np.float64)   # elemental advection matrix 
         Kd=np.zeros((m_V,m_V),dtype=np.float64)   # elemental diffusion matrix 
         MM=np.zeros((m_V,m_V),dtype=np.float64)   # elemental mass matrix 
-        vel=np.zeros((1,2),dtype=np.float64)
+        velq=np.zeros((1,2),dtype=np.float64)
         f_el=np.zeros(m_V,dtype=np.float64)
 
         Tvect[:]=T[icon_V[:,iel]]
@@ -711,12 +727,13 @@ for istep in range(0,nstep):
                 N_V=basis_functions_V(rq,sq,order)
                 dNdr_V=basis_functions_V_dr(rq,sq,order)
                 dNds_V=basis_functions_V_ds(rq,sq,order)
-                jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-                jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-                jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-                jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-                jcbi=np.linalg.inv(jcb)
-                JxWq=np.linalg.det(jcb)*weightq
+                #jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+                #jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+                #jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+                #jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+                #jcbi=np.linalg.inv(jcb)
+                #JxWq=np.linalg.det(jcb)*weightq
+                JxWq=jcob*weightq
                 dNdx_V=jcbi[0,0]*dNdr_V+jcbi[0,1]*dNds_V
                 dNdy_V=jcbi[1,0]*dNdr_V+jcbi[1,1]*dNds_V
                 xq=np.dot(N_V,x_V[icon_V[:,iel]])
@@ -732,8 +749,8 @@ for istep in range(0,nstep):
                 exyq=np.dot(dNdx_V,v[icon_V[:,iel]])*0.5+\
                      np.dot(dNdy_V,u[icon_V[:,iel]])*0.5
 
-                vel[0,0]=uq
-                vel[0,1]=vq
+                velq[0,0]=uq
+                velq[0,1]=vq
                 B_mat[0,:]=dNdx_V[:]
                 B_mat[1,:]=dNdy_V[:]
 
@@ -754,7 +771,7 @@ for istep in range(0,nstep):
                 Kd+=B_mat.T.dot(B_mat)*hcond*JxWq
 
                 # compute advection matrix
-                Ka+=np.outer(N_V,vel.dot(B_mat))*rho_lhs*hcapa*JxWq
+                Ka+=np.outer(N_V,velq.dot(B_mat))*rho_lhs*hcapa*JxWq
 
                 # compute shear heating rhs term
                 if use_shearheating: f_el[:]+=N_V[:]*Phiq*JxWq
@@ -795,7 +812,7 @@ for istep in range(0,nstep):
     print("build FEM matrix T: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # solve system
+    # @@ solve system
     ###########################################################################
     start=clock.time()
 
@@ -808,7 +825,7 @@ for istep in range(0,nstep):
     print("solve T: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # update density 
+    # @@ update density 
     ###########################################################################
     start=clock.time()
 
@@ -822,7 +839,9 @@ for istep in range(0,nstep):
     print("compute density: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # compute elemental strainrate, temperature gradient, ... (elemental) 
+    # @@ compute elemental strainrate, temperature gradient, density gradient 
+    # all these quantities are only for plotting so elemental is ok (except
+    # for heat flux on sides) 
     ###########################################################################
     start=clock.time()
 
@@ -855,11 +874,11 @@ for istep in range(0,nstep):
             N_V=basis_functions_V(rq,sq,order)
             dNdr_V=basis_functions_V_dr(rq,sq,order)
             dNds_V=basis_functions_V_ds(rq,sq,order)
-            jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-            jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-            jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-            jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-            jcbi=np.linalg.inv(jcb)
+            #jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+            #jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+            #jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+            #jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+            #jcbi=np.linalg.inv(jcb)
             dNdx_V=jcbi[0,0]*dNdr_V+jcbi[0,1]*dNds_V
             dNdy_V=jcbi[1,0]*dNdr_V+jcbi[1,1]*dNds_V
             x_e[iel]=np.dot(N_V,x_V[icon_V[:,iel]])
@@ -910,7 +929,7 @@ for istep in range(0,nstep):
     print("compute sr, Nu: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # compute average of temperature, total mass 
+    # @@ compute average of temperature, total mass 
     ###########################################################################
     start=clock.time()
 
@@ -923,12 +942,13 @@ for istep in range(0,nstep):
                 N_V=basis_functions_V(rq,sq,order)
                 dNdr_V=basis_functions_V_dr(rq,sq,order)
                 dNds_V=basis_functions_V_ds(rq,sq,order)
-                jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
-                jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
-                jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
-                jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
-                jcbi=np.linalg.inv(jcb)
-                JxWq=np.linalg.det(jcb)*weightq
+                #jcb[0,0]=np.dot(dNdr_V,x_V[icon_V[:,iel]])
+                #jcb[0,1]=np.dot(dNdr_V,y_V[icon_V[:,iel]])
+                #jcb[1,0]=np.dot(dNds_V,x_V[icon_V[:,iel]])
+                #jcb[1,1]=np.dot(dNds_V,y_V[icon_V[:,iel]])
+                #jcbi=np.linalg.inv(jcb)
+                #JxWq=np.linalg.det(jcb)*weightq
+                JxWq=jcob*weightq
                 dNdx_V=jcbi[0,0]*dNdr_V+jcbi[0,1]*dNds_V
                 dNdy_V=jcbi[1,0]*dNdr_V+jcbi[1,1]*dNds_V
                 xq=np.dot(N_V,x_V[icon_V[:,iel]])
@@ -974,7 +994,7 @@ for istep in range(0,nstep):
     print("compute <T>,M: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # plot of solution
+    # @@ plot of solution
     ###########################################################################
     start=clock.time()
 
@@ -1117,7 +1137,7 @@ for istep in range(0,nstep):
     print("generate vtu: %.3f s" % (clock.time()-start))
 
     ###########################################################################
-    # write to file 
+    # @@ write to file 
     ###########################################################################
     start=clock.time()
 
@@ -1153,11 +1173,23 @@ for istep in range(0,nstep):
 
     #####################################################################
 
+    xi_rho=np.max(np.abs(rho-rho_prev))/np.max(rho_prev)
+    xi_q=np.max(np.abs(q-q_prev))/np.max(q_prev)
+    xi_T=np.max(np.abs(T-T_prev))/np.max(T_prev)
+
+
+    conv_file.write("%d %e %e %e \n" %(istep,xi_q,xi_rho,xi_T)) ; conv_file.flush()
+
+    if xi_rho<tol_ss and xi_q<tol_ss and xi_T<tol_ss:
+       print("*****converged*****")
+       break 
+
     q_prev[:]=q[:]
+    T_prev[:]=T[:]
     rho_prev[:]=rho[:]
 
 ################################################################################################
-# END OF TIMESTEPPING
+#@@ END OF TIMESTEPPING
 ################################################################################################
 
 print("*******************************")
