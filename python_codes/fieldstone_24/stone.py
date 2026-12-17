@@ -6,9 +6,9 @@ from scipy.sparse import csr_matrix,lil_matrix
 
 ###############################################################################
 
-use_BA=True
+use_BA=False
 use_EBA=False
-use_TALA=False
+use_TALA=True
 use_ALA=False
 
 ###############################################################################
@@ -148,7 +148,7 @@ if int(len(sys.argv) == 5):
    visu = int(sys.argv[3])
    Ra   = float(sys.argv[4])
 else:
-   nelx = 24
+   nelx = 32
    nely = nelx
    visu = 0
    Ra   = 1e4 # Rayleigh number
@@ -164,36 +164,41 @@ Nfem_P=nn_P                         # number of pressure dofs
 Nfem=Nfem_V+Nfem_P                  # total number of dofs
 Nfem_T=nn_V                         # number of T dofs
 
-Lx=3000e3
-Ly=3000e3
-Di=0.25           # dissipation number
-hcond=3.          # thermal conductivity
-hcapa0=1250.      # heat capacity
-hprod=0           # heat production coeff
-g0=10             # gravity magnitude
-rho0=3000         # reference density
-T0=273.15         # reference temperature
-Delta_Temp=4000   # temperature difference 
-Ttop=273.15       # reference temperature
-gamma0=1.5        # Gruneisen parameter
-betaP=4e-12       # isothermal compressibility (Pa^-1) = 1/K_T
-Tsurf=1400+273.15 # adiab surf temp anchor
+Lx=1000e3
+Ly=1000e3
+rho0=4000                # reference density
+Di=0.25                  # dissipation number
+kappa=1e-6               # heat diffusivity
+hcapa0=1250.             # heat capacity
+hcond0=kappa*rho0*hcapa0 # thermal conductivity
+hprod=0                  # heat production coeff
+g0=10                    # gravity magnitude
+T0=TKelvin               # reference temperature
+Delta_Temp=3000          # temperature difference 
+Ttop=TKelvin             # reference temperature
+gamma0=1                 # Gruneisen parameter
+betaP=4e-12              # isothermal compressibility (Pa^-1) = 1/K_T
+Tsurf=1400+TKelvin       # adiab surf temp anchor
 
 tol_ss=1e-8 # steady state tolerance
 
-kappa=hcond/rho0/hcapa0
-alpha0=Di*hcapa0/g0/Ly
-eta0=Di*hcapa0**2*Delta_Temp*Ly**2*rho0**2/Ra/hcond
+eta0=3.75e23
+alpha0=3.125e-5
 
-reftime=rho0*hcapa0*Ly**2/hcond
+Di = alpha0 * g0 * Ly / hcapa0
+Ra = alpha0 * rho0 * g0 * ( Ly**3 ) * Delta_Temp / kappa / eta0
+
+reftime=rho0*hcapa0*Ly**2/hcond0
 refvel=Ly/reftime
 refTemp=Delta_Temp
-refPress=eta0*hcond/rho0/hcapa0/Ly**2
+refPress=eta0*hcond0/rho0/hcapa0/Ly**2
 
 print("Ra %e " % Ra)
 print("Di %e " % Di)
 print("kappa %e " % kappa)
 print("alpha0 %e " % alpha0)
+print("rho0 %e " % rho0)
+print("hcond0 %e " % hcond0)
 print("eta0 %e " %  eta0)
 print("Cv0 %e " % (alpha0/betaP/rho0/gamma0))
 print('use_BA=',use_BA)
@@ -205,9 +210,12 @@ print("reftime %e " %  reftime)
 print("refvel %e " %  refvel)
 print("refPress %e " %  refPress)
 
-CFL_nb=0.8
+l0=1./(alpha0*g0/gamma0/hcapa0)
+print(l0)
 
-nstep=1000
+CFL_nb=0.75
+
+nstep=10000
 
 pnormalise=True
 pnormalise_type='surface'
@@ -586,6 +594,7 @@ for istep in range(0,nstep):
                    rhobarq=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,yq,Ly)
                    drhobardxq=np.dot(dNdx_V,nodal_rho_bar[icon_V[:,iel]]) 
                    drhobardyq=np.dot(dNdy_V,nodal_rho_bar[icon_V[:,iel]])
+                   #print(drhobardxq/rhobarq,drhobardyq/rhobarq)
                    for i in range(0,m_V):
                        for j in range(0,m_P):
                            Z_el[j,ndof_V*i  ]-=N_P[j]*N_V[i]*drhobardxq/rhobarq *JxWq 
@@ -598,6 +607,7 @@ for istep in range(0,nstep):
         # end iq
 
         G_el*=eta0/Ly
+        Z_el*=eta0/Ly
 
         # impose b.c. 
         for k1 in range(0,m_V):
@@ -847,8 +857,10 @@ for istep in range(0,nstep):
 
                 exxqd=exxq-(exxq+eyyq)/3.
                 eyyqd=eyyq-(exxq+eyyq)/3.
+                ezzqd=    -(exxq+eyyq)/3.
                 exyqd=exyq
-                Phiq=2*eta0*(exxqd**2+eyyqd**2+2*exyqd**2)    
+                Phiq=2*eta0*(exxqd**2+eyyqd**2+2*exyqd**2) 
+                #Phiq=2*eta0*(exxqd**2+eyyqd**2+ezzqd**2+2*exyqd**2) 
 
                 if use_BA or use_EBA: rho_lhs=rho0
                 if use_TALA or use_ALA: rho_lhs=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,yq,Ly)
@@ -857,7 +869,7 @@ for istep in range(0,nstep):
                 MM+=np.outer(N_V,N_V)*rho_lhs*hcapa0*JxWq
 
                 # compute diffusion matrix
-                Kd+=B_mat.T.dot(B_mat)*hcond*JxWq
+                Kd+=B_mat.T.dot(B_mat)*hcond0*JxWq
 
                 # compute advection matrix
                 Ka+=np.outer(N_V,velq.dot(B_mat))*rho_lhs*hcapa0*JxWq
@@ -936,7 +948,7 @@ for istep in range(0,nstep):
     ###########################################################################
     start=clock.time()
 
-    e=np.zeros(nel,dtype=np.float64)  
+    #e=np.zeros(nel,dtype=np.float64)  
     x_e=np.zeros(nel,dtype=np.float64)  
     y_e=np.zeros(nel,dtype=np.float64)  
     exx_e=np.zeros(nel,dtype=np.float64)  
@@ -952,6 +964,8 @@ for istep in range(0,nstep):
     T_e=np.zeros(nel,dtype=np.float64)
     dqdx_e=np.zeros(nel,dtype=np.float64)
     dqdy_e=np.zeros(nel,dtype=np.float64)
+    divv_e=np.zeros(nel,dtype=np.float64)
+    compr_e=np.zeros(nel,dtype=np.float64)
 
     qtop=0.
     qbottom=0.
@@ -978,7 +992,8 @@ for istep in range(0,nstep):
             eyy_e[iel]=np.dot(dNdy_V,v[icon_V[:,iel]])
             exy_e[iel]=np.dot(dNdx_V,v[icon_V[:,iel]])*0.5\
                       +np.dot(dNdy_V,u[icon_V[:,iel]])*0.5
-            e[iel]=np.sqrt(0.5*(exx_e[iel]**2+eyy_e[iel]**2)+exy_e[iel]**2)
+            #e[iel]=np.sqrt(0.5*(exx_e[iel]**2+eyy_e[iel]**2)+exy_e[iel]**2)
+            divv_e[iel]=exx_e[iel]+eyy_e[iel]
             u_e[iel]=np.dot(N_V,u[icon_V[:,iel]])
             v_e[iel]=np.dot(N_V,v[icon_V[:,iel]])
             T_e[iel]=np.dot(N_V,T[icon_V[:,iel]])
@@ -992,11 +1007,18 @@ for istep in range(0,nstep):
             eyyd=eyy_e[iel]-(exx_e[iel]+eyy_e[iel])/3.
             exyd=exy_e[iel]
             Phi_e[iel]=2.*eta0*(exxd**2+eyyd**2+2*exyd**2)    
-            if iely==0:      qbottom+=-hcond*dTdy_e[iel]*hx *-1
-            if iely==nely-1: qtop   +=-hcond*dTdy_e[iel]*hx * 1 
-            if ielx==0:      qleft  +=-hcond*dTdx_e[iel]*hy *-1
-            if ielx==nelx-1: qright +=-hcond*dTdx_e[iel]*hy * 1
+            if iely==0:      qbottom+=-hcond0*dTdy_e[iel]*hx *-1
+            if iely==nely-1: qtop   +=-hcond0*dTdy_e[iel]*hx * 1 
+            if ielx==0:      qleft  +=-hcond0*dTdx_e[iel]*hy *-1
+            if ielx==nelx-1: qright +=-hcond0*dTdx_e[iel]*hy * 1
             if iely==nely-1: Nu[istep]-=dTdy_e[iel]*hx *Ly/(Lx*Delta_Temp)
+
+            if use_TALA or use_ALA: 
+               rhobarq=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y_e[iel],Ly)
+               drhobardxq=np.dot(dNdx_V,nodal_rho_bar[icon_V[:,iel]]) 
+               drhobardyq=np.dot(dNdy_V,nodal_rho_bar[icon_V[:,iel]])
+               compr_e[iel]=(u_e[iel]*drhobardxq+v_e[iel]*drhobardyq)/rhobarq
+
             iel+=1
         # end for ielx
     # end for iely
@@ -1090,7 +1112,7 @@ for istep in range(0,nstep):
                 MM+=np.outer(N_V,N_V)*rho_lhs*hcapa0*JxWq
 
                 # compute diffusion matrix
-                Kd+=B_mat.T.dot(B_mat)*hcond*JxWq
+                Kd+=B_mat.T.dot(B_mat)*hcond0*JxWq
 
                 # compute advection matrix
                 Ka+=np.outer(N_V,velq.dot(B_mat))*rho_lhs*hcapa0*JxWq
@@ -1139,15 +1161,15 @@ for istep in range(0,nstep):
         if area_CBF[k]>0: 
            qn_newCBF[k]=-Residual[k]/area_CBF[k]
 
-    qn_file=open('top_heat_flux_CBF_'+str(istep)+'.ascii',"w")
-    for k in range(nn_V-nnx,nn_V):
-        qn_file.write("%.4e %.4e \n" %(x_V[k],qn_newCBF[k]))
-    qn_file.close()
+    #qn_file=open('top_heat_flux_CBF_'+str(istep)+'.ascii',"w")
+    #for k in range(nn_V-nnx,nn_V):
+    #    qn_file.write("%.4e %.4e \n" %(x_V[k],qn_newCBF[k]))
+    #qn_file.close()
 
-    qe_file=open('top_heat_flux_e_'+str(istep)+'.ascii',"w")
-    for iel in range(nel-nelx,nel):
-        qe_file.write("%.4e %.4e \n" %(x_e[iel],-hcond*dTdy_e[iel]))
-    qe_file.close()
+    #qe_file=open('top_heat_flux_e_'+str(istep)+'.ascii',"w")
+    #for iel in range(nel-nelx,nel):
+    #    qe_file.write("%.4e %.4e \n" %(x_e[iel],-hcond0*dTdy_e[iel]))
+    #qe_file.close()
 
     print("     -> qn (m,M) %.4e %.4e " %(np.min(qn_newCBF),np.max(qn_newCBF)))
 
@@ -1298,14 +1320,22 @@ for istep in range(0,nstep):
        exy_e.tofile(vtufile,sep=' ',format='%.4e')
        vtufile.write("</DataArray>\n")
        #--
-       vtufile.write("<DataArray type='Float32' Name='div.v' Format='ascii'> \n")
-       divv=exx_e+eyy_e
-       divv.tofile(vtufile,sep=' ',format='%.4e')
+       vtufile.write("<DataArray type='Float32' Name='div(v)' Format='ascii'> \n")
+       divv_e.tofile(vtufile,sep=' ',format='%.4e')
        vtufile.write("</DataArray>\n")
        #--
-       vtufile.write("<DataArray type='Float32' Name='e (2nd inv.)' Format='ascii'> \n")
-       e.tofile(vtufile,sep=' ',format='%.4e')
+       vtufile.write("<DataArray type='Float32' Name='compr' Format='ascii'> \n")
+       compr_e.tofile(vtufile,sep=' ',format='%.4e')
        vtufile.write("</DataArray>\n")
+       #--
+       vtufile.write("<DataArray type='Float32' Name='div(v)+compr' Format='ascii'> \n")
+       vvv=divv_e+compr_e
+       vvv.tofile(vtufile,sep=' ',format='%.4e')
+       vtufile.write("</DataArray>\n")
+       #--
+       #vtufile.write("<DataArray type='Float32' Name='e (2nd inv.)' Format='ascii'> \n")
+       #e.tofile(vtufile,sep=' ',format='%.4e')
+       #vtufile.write("</DataArray>\n")
        #--
        vtufile.write("<DataArray type='Float32' Name='Phi' Format='ascii'> \n")
        Phi_e.tofile(vtufile,sep=' ',format='%.4e')
@@ -1413,6 +1443,29 @@ for istep in range(0,nstep):
     print("generate vtu: %.3f s" % (clock.time()-start))
 
     ###########################################################################
+    # export average profile
+    ###########################################################################
+    start=clock.time()
+
+    Tprof=np.zeros(nny,dtype=np.float64)    
+    Tbarprof=np.zeros(nny,dtype=np.float64)    
+    yprof=np.zeros(nny,dtype=np.float64)    
+    Tminprof=np.zeros(nny,dtype=np.float64)    
+    Tmaxprof=np.zeros(nny,dtype=np.float64)    
+    for j in range(0,nny):
+        Tprof[j]=np.sum(T[0+j*nnx : nnx+j*nnx])/nnx
+        Tminprof[j]=np.min(T[0+j*nnx : nnx+j*nnx])
+        Tmaxprof[j]=np.max(T[0+j*nnx : nnx+j*nnx])
+        yprof[j]=y_V[j*nnx]
+        Tbarprof[j]=nodal_T_bar[j*nnx]
+
+    filename='Tprofile_{:04d}.ascii'.format(istep) 
+    np.savetxt(filename,np.array([yprof,Tprof,Tminprof,Tmaxprof,Tbarprof]).T,\
+               header='y,<T>,Tmin,Tmax,Tbar',fmt='%.4e')
+
+    print("generate T profile: %.3f s" % (clock.time()-start))
+
+    ###########################################################################
     # @@ write to file 
     ###########################################################################
     start=clock.time()
@@ -1455,6 +1508,8 @@ for istep in range(0,nstep):
     xi_q=np.max(np.abs(q-q_prev))/np.max(q_prev)
     xi_T=np.max(np.abs(T-T_prev))/np.max(T_prev)
 
+    print('     -> xi_q,rho,T %.3e %.3e %.3e' %(xi_q,xi_rho,xi_T))
+
     conv_file.write("%d %e %e %e \n" %(istep,xi_q,xi_rho,xi_T)) ; conv_file.flush()
 
     if xi_rho<tol_ss and xi_q<tol_ss and xi_T<tol_ss:
@@ -1464,6 +1519,8 @@ for istep in range(0,nstep):
     q_prev[:]=q[:]
     T_prev[:]=T[:]
     rho_prev[:]=rho[:]
+    
+conv_file.close()
 
 ################################################################################################
 #@@ END OF TIMESTEPPING
