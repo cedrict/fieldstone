@@ -1,0 +1,24 @@
+#! /bin/bash
+
+rm -f results.ascii
+   
+#h0      = float(sys.argv[1])
+#laambda = float(sys.argv[2])
+#E       = float(sys.argv[3])
+#rhoc    = float(sys.argv[4])
+#nu      = float(sys.argv[5])
+
+for h0 in 50 100 150 200 250 300 ; do
+    for lambda in 25000  50000 100000 200000 300000 400000 500000 600000 ; do 
+        for E in 50000000000 75000000000 100000000000 ;  do
+            for rhoc in 2600 2700 2800 2900 3000 3100 ; do  
+                for nu in 0.25 0.3 0.4 0.5 ; do 
+                    echo $h0 $lambda $E $rhoc $nu
+                    python3 stone.py  $h0 $lambda $E $rhoc $nu | grep 'topo' >> results.ascii
+                done
+            done
+        done
+    done
+done
+
+

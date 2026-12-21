@@ -1,3 +1,4 @@
+#
 set term pdf enhanced font "Times,12pt"
 set grid
 
@@ -11,3 +12,18 @@ set output 'load.pdf'
 set ylabel 'load'
 plot[][]\
 'w.ascii' u ($1/1000):4 w lp ps .5 notitle
+
+set xlabel ' '
+set ylabel 'min(w)+h_0'
+set output 'res1.pdf'
+plot[][]\
+'results.ascii' u 10 ps .3 notitle,\
+0 lt -1 dt 2 lw 2 notitle
+
+set ylabel 'max(w)'
+set output 'res2.pdf'
+plot[][]\
+'results.ascii' u 9 ps .3 notitle
+
+
+
