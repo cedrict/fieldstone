@@ -1,15 +1,13 @@
 import numpy as np
 import sys as sys
+import os 
 import time as clock 
 import scipy.sparse as sps
 from scipy.sparse import csr_matrix,lil_matrix
 
 ###############################################################################
 
-use_BA=False
-use_EBA=False
-use_TALA=True
-use_ALA=False
+formulation='EBA'
 
 ###############################################################################
 
@@ -104,19 +102,19 @@ def p_bar(rho0,alpha0,g0,gamma0,hcapa0,y,Ly):
 
 def density(T,p,y):
 
-    if use_BA or use_EBA:
+    if formulation=='BA' or formulation=='EBA': # use_BA or use_EBA:
        dens=rho0*(1-alpha0*(T-T0))
 
-    if use_TALA:
+    if formulation=='TALA': #use_TALA:
        rhobar=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y,Ly)
        Tbar=T_bar(Tsurf,alpha0,g0,hcapa0,y,Ly)
        dens=rhobar*(1-alpha0*(T-Tbar))
 
-    #if use_ALA:
-    #   rhobar=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y,Ly)
-    #   Tbar=T_bar(Tsurf,alpha0,g0,hcapa0,y,Ly)
-    #   pbar=...
-    #   dens=rhobar*(1-alpha0*(T-Tbar)+(p-pbar)/K_T)
+    if formulation=='ALA': # use_ALA:
+       rhobar=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y,Ly)
+       Tbar=T_bar(Tsurf,alpha0,g0,hcapa0,y,Ly)
+       pbar=p_bar(rho0,alpha0,g0,gamma0,hcapa0,y,Ly)
+       dens=rhobar*(1-alpha0*(T-Tbar)+betaP*(p-pbar))
 
     return dens
 
@@ -142,16 +140,19 @@ if order==2: m_P=4 # number of P-nodes making up an element
 ndof_V=2           # number of velocity degrees of freedom per node
 
 # allowing for argument parsing through command line
-if int(len(sys.argv) == 5):
+if int(len(sys.argv) == 6):
    nelx = int(sys.argv[1])
    nely = int(sys.argv[2])
    visu = int(sys.argv[3])
    Ra   = float(sys.argv[4])
+   Di   = float(sys.argv[5])
 else:
-   nelx = 32
+   nelx = 16
    nely = nelx
    visu = 0
-   Ra   = 1e4 # Rayleigh number
+   Ra   = 1e4   # Rayleigh number
+   Di   = 0.25  # dissipation number
+   
 
 nel=nelx*nely                       # number of elements, total
 nnx=order*nelx+1                    # number of nodes, x direction
@@ -167,7 +168,6 @@ Nfem_T=nn_V                         # number of T dofs
 Lx=1000e3
 Ly=1000e3
 rho0=4000                # reference density
-Di=0.25                  # dissipation number
 kappa=1e-6               # heat diffusivity
 hcapa0=1250.             # heat capacity
 hcond0=kappa*rho0*hcapa0 # thermal conductivity
@@ -177,7 +177,6 @@ T0=TKelvin               # reference temperature
 Delta_Temp=3000          # temperature difference 
 Ttop=TKelvin             # reference temperature
 gamma0=1                 # Gruneisen parameter
-betaP=4e-12              # isothermal compressibility (Pa^-1) = 1/K_T
 Tsurf=1400+TKelvin       # adiab surf temp anchor
 
 tol_ss=1e-8 # steady state tolerance
@@ -193,6 +192,11 @@ refvel=Ly/reftime
 refTemp=Delta_Temp
 refPress=eta0*hcond0/rho0/hcapa0/Ly**2
 
+l0=1./(alpha0*g0/gamma0/hcapa0)
+
+K_T=gamma0*rho0*hcapa0/alpha0 # isothermal compressibility
+betaP=1./K_T                  # isothermal compressibility (Pa^-1) 
+
 print("Ra %e " % Ra)
 print("Di %e " % Di)
 print("kappa %e " % kappa)
@@ -200,18 +204,18 @@ print("alpha0 %e " % alpha0)
 print("rho0 %e " % rho0)
 print("hcond0 %e " % hcond0)
 print("eta0 %e " %  eta0)
-print("Cv0 %e " % (alpha0/betaP/rho0/gamma0))
-print('use_BA=',use_BA)
-print('use_EBA=',use_EBA)
-print('use_TALA=',use_TALA)
-print('use_ALA=',use_ALA)
+print("l0 %.4e" % l0)
+print("K_T %.4e" % K_T)
+print("betaP %.4e" % betaP)
+print('formulation=',formulation)
+#print('use_BA=',use_BA)
+#print('use_EBA=',use_EBA)
+#print('use_TALA=',use_TALA)
+#print('use_ALA=',use_ALA)
 print("-------------------------------")
 print("reftime %e " %  reftime)
 print("refvel %e " %  refvel)
 print("refPress %e " %  refPress)
-
-l0=1./(alpha0*g0/gamma0/hcapa0)
-print(l0)
 
 CFL_nb=0.75
 
@@ -224,6 +228,14 @@ debug=False
 
 hx=Lx/nelx
 hy=Ly/nely
+
+foldername=formulation+'_Ra'+str(int(Ra))+'_Di'+str(int(Di*100))+'_nelx'+str(nelx)+'/'
+try:
+   os.mkdir(foldername)
+except OSError as e:
+    print("Error:", e)
+
+print(foldername)
 
 ###############################################################################
 
@@ -402,13 +414,13 @@ nodal_rho_bar=np.zeros(nn_V,dtype=np.float64)
 nodal_T_bar=np.zeros(nn_V,dtype=np.float64)
 nodal_p_bar=np.zeros(nn_V,dtype=np.float64)
 
-if use_BA or use_EBA:
+if formulation=='BA' or formulation=='EBA': #use_BA or use_EBA:
    for i in range(0,nn_V):
        nodal_rho_bar[i]=rho0
        nodal_T_bar[i]=T0
        nodal_p_bar[i]=rho0*g0*(Ly-y_V[i])
 
-if use_ALA or use_TALA: # use Adams-Williamson
+if formulation=='ALA' or formulation=='TALA': # use Adams-Williamson
    for i in range(0,nn_V):
        nodal_rho_bar[i]=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y_V[i],Ly)
        nodal_T_bar[i]=T_bar(Tsurf,alpha0,g0,hcapa0,y_V[i],Ly)
@@ -447,12 +459,12 @@ start=clock.time()
 T=np.zeros(nn_V,dtype=np.float64)
 T_prev=np.zeros(nn_V,dtype=np.float64)
 
-if use_BA or use_EBA:
+if formulation=='BA' or formulation=='EBA': 
    for i in range(0,nn_V):
        T[i]=Ttop+((Ly-y_V[i])/Ly \
            -0.01*np.cos(np.pi*x_V[i]/Lx)*np.sin(np.pi*y_V[i]/Ly))*Delta_Temp
 
-if use_ALA or use_TALA:
+if formulation=='ALA' or formulation=='TALA': 
    for i in range(0,nn_V):
        T[i]=T_bar(Tsurf,alpha0,g0,hcapa0,y_V[i],Ly) \
            -0.01*np.cos(np.pi*x_V[i]/Lx)*np.sin(np.pi*y_V[i]/Ly)*Delta_Temp
@@ -521,7 +533,7 @@ print("compute areas: %.3f s" % (clock.time()-start))
 ################################################################################################
 ################################################################################################
 
-conv_file=open('convergence.ascii',"w")
+conv_file=open(foldername+'convergence.ascii',"w")
 
 for istep in range(0,nstep):
     print("----------------------------------")
@@ -590,11 +602,10 @@ for istep in range(0,nstep):
 
                 G_el-=B.T.dot(N_mat)*JxWq 
 
-                if use_TALA or use_ALA: # building matrix Z with rho_bar!
+                if formulation=='ALA' or formulation=='TALA': # building matrix Z with rho_bar!
                    rhobarq=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,yq,Ly)
                    drhobardxq=np.dot(dNdx_V,nodal_rho_bar[icon_V[:,iel]]) 
                    drhobardyq=np.dot(dNdy_V,nodal_rho_bar[icon_V[:,iel]])
-                   #print(drhobardxq/rhobarq,drhobardyq/rhobarq)
                    for i in range(0,m_V):
                        for j in range(0,m_P):
                            Z_el[j,ndof_V*i  ]-=N_P[j]*N_V[i]*drhobardxq/rhobarq *JxWq 
@@ -862,8 +873,11 @@ for istep in range(0,nstep):
                 Phiq=2*eta0*(exxqd**2+eyyqd**2+2*exyqd**2) 
                 #Phiq=2*eta0*(exxqd**2+eyyqd**2+ezzqd**2+2*exyqd**2) 
 
-                if use_BA or use_EBA: rho_lhs=rho0
-                if use_TALA or use_ALA: rho_lhs=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,yq,Ly)
+                if formulation=='BA' or formulation=='EBA': 
+                   rho_lhs=rho0
+
+                if formulation=='ALA' or formulation=='TALA': 
+                   rho_lhs=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,yq,Ly)
 
                 # compute mass matrix
                 MM+=np.outer(N_V,N_V)*rho_lhs*hcapa0*JxWq
@@ -875,11 +889,11 @@ for istep in range(0,nstep):
                 Ka+=np.outer(N_V,velq.dot(B_mat))*rho_lhs*hcapa0*JxWq
 
                 # compute shear heating rhs term
-                if use_EBA or use_TALA or use_ALA:
+                if formulation=='EBA' or formulation=='ALA' or formulation=='TALA': 
                    f_el[:]+=N_V[:]*Phiq*JxWq
 
                 # compute adiabatic heating rhs term 
-                if use_EBA or use_TALA or use_ALA:
+                if formulation=='EBA' or formulation=='ALA' or formulation=='TALA': 
                    #f_el[:]+=N_V[:]*alpha0*Tq*(uq*dqdxq+vq*dqdyq)*JxWq #using full pressure 
                    f_el[:]-=N_V[:]*alpha0*Tq*vq*rho_lhs*g0 *JxWq 
 
@@ -1013,7 +1027,7 @@ for istep in range(0,nstep):
             if ielx==nelx-1: qright +=-hcond0*dTdx_e[iel]*hy * 1
             if iely==nely-1: Nu[istep]-=dTdy_e[iel]*hx *Ly/(Lx*Delta_Temp)
 
-            if use_TALA or use_ALA: 
+            if formulation=='ALA' or formulation=='TALA': 
                rhobarq=rho_bar(rho0,alpha0,g0,gamma0,hcapa0,y_e[iel],Ly)
                drhobardxq=np.dot(dNdx_V,nodal_rho_bar[icon_V[:,iel]]) 
                drhobardyq=np.dot(dNdy_V,nodal_rho_bar[icon_V[:,iel]])
@@ -1103,10 +1117,10 @@ for istep in range(0,nstep):
                 exyqd=exyq
                 Phiq=2*eta0*(exxqd**2+eyyqd**2+2*exyqd**2)    
 
-                if use_BA or use_EBA:                                       #REVISIT!!
-                   rho_lhs=rho0
-                else:
-                   rho_lhs=rhoq
+                #if use_BA or use_EBA:                                       #REVISIT!!
+                rho_lhs=rho0
+                #else:
+                #   rho_lhs=rhoq
 
                 # compute mass matrix
                 MM+=np.outer(N_V,N_V)*rho_lhs*hcapa0*JxWq
@@ -1216,7 +1230,7 @@ for istep in range(0,nstep):
 
                 Tavrg[istep]+=Tq*JxWq
                 mass[istep]+=rhoq*JxWq
-                if use_BA or use_EBA:
+                if formulation=='BA' or formulation=='EBA': 
                    ET[istep]+=rho0*hcapa0*Tq*JxWq
                 else:
                    ET[istep]+=rhoq*hcapa0*Tq*JxWq  ## recompute rhoq?
@@ -1267,7 +1281,7 @@ for istep in range(0,nstep):
 
     if visu==1 or istep%25==0:
 
-       filename = 'solution_{:04d}.vtu'.format(istep) 
+       filename = foldername+'solution_{:04d}.vtu'.format(istep) 
        vtufile=open(filename,"w")
        vtufile.write("<VTKFile type='UnstructuredGrid' version='0.1' byte_order='BigEndian'> \n")
        vtufile.write("<UnstructuredGrid> \n")
@@ -1379,7 +1393,6 @@ for istep in range(0,nstep):
        for i in range(0,nn_V):
            vtufile.write("%10e \n" % (alpha0*T[i]*dqdt[i]))
        vtufile.write("</DataArray>\n")
-
        #--
        vtufile.write("<DataArray type='Float32' Name='profile rho_bar' Format='ascii'> \n")
        nodal_rho_bar.tofile(vtufile,sep=' ',format='%.4e')
@@ -1447,21 +1460,23 @@ for istep in range(0,nstep):
     ###########################################################################
     start=clock.time()
 
-    Tprof=np.zeros(nny,dtype=np.float64)    
-    Tbarprof=np.zeros(nny,dtype=np.float64)    
-    yprof=np.zeros(nny,dtype=np.float64)    
-    Tminprof=np.zeros(nny,dtype=np.float64)    
-    Tmaxprof=np.zeros(nny,dtype=np.float64)    
-    for j in range(0,nny):
-        Tprof[j]=np.sum(T[0+j*nnx : nnx+j*nnx])/nnx
-        Tminprof[j]=np.min(T[0+j*nnx : nnx+j*nnx])
-        Tmaxprof[j]=np.max(T[0+j*nnx : nnx+j*nnx])
-        yprof[j]=y_V[j*nnx]
-        Tbarprof[j]=nodal_T_bar[j*nnx]
+    if istep%25==0:
 
-    filename='Tprofile_{:04d}.ascii'.format(istep) 
-    np.savetxt(filename,np.array([yprof,Tprof,Tminprof,Tmaxprof,Tbarprof]).T,\
-               header='y,<T>,Tmin,Tmax,Tbar',fmt='%.4e')
+       Tprof=np.zeros(nny,dtype=np.float64)    
+       Tbarprof=np.zeros(nny,dtype=np.float64)    
+       yprof=np.zeros(nny,dtype=np.float64)    
+       Tminprof=np.zeros(nny,dtype=np.float64)    
+       Tmaxprof=np.zeros(nny,dtype=np.float64)    
+       for j in range(0,nny):
+           Tprof[j]=np.sum(T[0+j*nnx : nnx+j*nnx])/nnx
+           Tminprof[j]=np.min(T[0+j*nnx : nnx+j*nnx])
+           Tmaxprof[j]=np.max(T[0+j*nnx : nnx+j*nnx])
+           yprof[j]=y_V[j*nnx]
+           Tbarprof[j]=nodal_T_bar[j*nnx]
+
+       filename=foldername+'Tprofile_{:04d}.ascii'.format(istep) 
+       np.savetxt(filename,np.array([yprof,Tprof,Tminprof,Tmaxprof,Tbarprof]).T,\
+                  header='y,<T>,Tmin,Tmax,Tbar',fmt='%.4e')
 
     print("generate T profile: %.3f s" % (clock.time()-start))
 
@@ -1470,35 +1485,35 @@ for istep in range(0,nstep):
     ###########################################################################
     start=clock.time()
 
-    np.savetxt('vrms_Nu.ascii',np.array([model_time[0:istep]/year,vrms[0:istep],Nu[0:istep]]).T,header='# t/year,vrms,Nu')
-    np.savetxt('vrms_Nu_adim.ascii',np.array([model_time[0:istep]/reftime,vrms[0:istep]/refvel,Nu[0:istep]]).T,header='# t/reftime,vrms/refvel,Nu')
-    np.savetxt('Tavrg.ascii',np.array([model_time[0:istep]/year,Tavrg[0:istep]]).T,header='# t/year,Tavrg')
-    np.savetxt('Tavrg_adim.ascii',np.array([model_time[0:istep]/reftime,Tavrg[0:istep]/refTemp]).T,header='# t/reftime,Tavrg/refTemp')
-    np.savetxt('M.ascii',np.array([model_time[0:istep]/year,mass[0:istep],mass[0:istep]/mass[0]]).T,header='# t/year,M,M/M0')
-    np.savetxt('EK.ascii',np.array([model_time[0:istep]/year,EK[0:istep]]).T,header='# t/year,EK')
-    np.savetxt('EG.ascii',np.array([model_time[0:istep]/year,EG[0:istep],EG[0:istep]-EG[0]]).T,header='# t/year,EG,EG-EG(0)')
-    np.savetxt('ET.ascii',np.array([model_time[0:istep]/year,ET[0:istep]]).T,header='# t/year,ET')
-    np.savetxt('viscous_dissipation.ascii',np.array([model_time[0:istep]/year,visc_diss[0:istep]]).T,header='# t/year,Phi')
-    np.savetxt('work_grav.ascii',np.array([model_time[0:istep]/year,work_grav[0:istep]]).T,header='# t/year,W')
-    np.savetxt('heat_flux_boundary.ascii',np.array([model_time[0:istep]/year,
+    np.savetxt(foldername+'vrms_Nu.ascii',np.array([model_time[0:istep]/year,vrms[0:istep],Nu[0:istep]]).T,header='# t/year,vrms,Nu')
+    np.savetxt(foldername+'vrms_Nu_adim.ascii',np.array([model_time[0:istep]/reftime,vrms[0:istep]/refvel,Nu[0:istep]]).T,header='# t/reftime,vrms/refvel,Nu')
+    np.savetxt(foldername+'Tavrg.ascii',np.array([model_time[0:istep]/year,Tavrg[0:istep]]).T,header='# t/year,Tavrg')
+    np.savetxt(foldername+'Tavrg_adim.ascii',np.array([model_time[0:istep]/reftime,Tavrg[0:istep]/refTemp]).T,header='# t/reftime,Tavrg/refTemp')
+    np.savetxt(foldername+'M.ascii',np.array([model_time[0:istep]/year,mass[0:istep],mass[0:istep]/mass[0]]).T,header='# t/year,M,M/M0')
+    np.savetxt(foldername+'EK.ascii',np.array([model_time[0:istep]/year,EK[0:istep]]).T,header='# t/year,EK')
+    np.savetxt(foldername+'EG.ascii',np.array([model_time[0:istep]/year,EG[0:istep],EG[0:istep]-EG[0]]).T,header='# t/year,EG,EG-EG(0)')
+    np.savetxt(foldername+'ET.ascii',np.array([model_time[0:istep]/year,ET[0:istep]]).T,header='# t/year,ET')
+    np.savetxt(foldername+'viscous_dissipation.ascii',np.array([model_time[0:istep]/year,visc_diss[0:istep]]).T,header='# t/year,Phi')
+    np.savetxt(foldername+'work_grav.ascii',np.array([model_time[0:istep]/year,work_grav[0:istep]]).T,header='# t/year,W')
+    np.savetxt(foldername+'heat_flux_boundary.ascii',np.array([model_time[0:istep]/year,
                                                     heatflux_boundary[0:istep,0],\
                                                     heatflux_boundary[0:istep,1],\
                                                     heatflux_boundary[0:istep,2],\
                                                     heatflux_boundary[0:istep,3],\
                                                     heatflux_boundary[0:istep,4]]).T,header='# t/year,qtot,qtop,qbot,qleft,qright')
-    np.savetxt('adiabatic_heating.ascii',np.array([model_time[0:istep]/year,adiab_heating[0:istep]]).T,header='# t/year,ad.heat.')
-    np.savetxt('viscous_dissipation_adim.ascii',np.array([model_time[0:istep]/reftime,visc_diss[0:istep]/(refPress*refvel*Ly**2)]).T,header='# t/reftime,Phi')
-    np.savetxt('work_grav_adim.ascii',np.array([model_time[0:istep]/reftime,work_grav[0:istep]/(refPress*refvel*Ly**2)]).T,header='# t/reftime,W')
-    np.savetxt('conservation.ascii',np.array([model_time[0:istep]/year,visc_diss[0:istep],adiab_heating[0:istep],heatflux_boundary[0:istep,0]]).T,header='# t/reftime,W')
-    np.savetxt('u_stats.ascii',np.array([model_time[0:istep]/year,u_stats[0:istep,0],u_stats[0:istep,1]]).T,header='# t/year,min(u),max(u)')
-    np.savetxt('v_stats.ascii',np.array([model_time[0:istep]/year,v_stats[0:istep,0],v_stats[0:istep,1]]).T,header='# t/year,min(v),max(v)')
-    np.savetxt('T_stats.ascii',np.array([model_time[0:istep]/year,T_stats[0:istep,0],T_stats[0:istep,1]]).T,header='# t/year,min(T),max(T)')
-    np.savetxt('dt_stats.ascii',np.array([model_time[0:istep]/year,dt_stats[0:istep]]).T,header='# t/year,dt')
-    np.savetxt('vsurf.ascii',np.array([model_time[0:istep]/year,vsurf[0:istep]]).T,header='# t/year,vsurf')
-    np.savetxt('vsurfmax.ascii',np.array([model_time[0:istep]/year,vsurfmax[0:istep]]).T,header='# t/year,vsurf')
+    np.savetxt(foldername+'adiabatic_heating.ascii',np.array([model_time[0:istep]/year,adiab_heating[0:istep]]).T,header='# t/year,ad.heat.')
+    np.savetxt(foldername+'viscous_dissipation_adim.ascii',np.array([model_time[0:istep]/reftime,visc_diss[0:istep]/(refPress*refvel*Ly**2)]).T,header='# t/reftime,Phi')
+    np.savetxt(foldername+'work_grav_adim.ascii',np.array([model_time[0:istep]/reftime,work_grav[0:istep]/(refPress*refvel*Ly**2)]).T,header='# t/reftime,W')
+    np.savetxt(foldername+'conservation.ascii',np.array([model_time[0:istep]/year,visc_diss[0:istep],adiab_heating[0:istep],heatflux_boundary[0:istep,0]]).T,header='# t/reftime,W')
+    np.savetxt(foldername+'u_stats.ascii',np.array([model_time[0:istep]/year,u_stats[0:istep,0],u_stats[0:istep,1]]).T,header='# t/year,min(u),max(u)')
+    np.savetxt(foldername+'v_stats.ascii',np.array([model_time[0:istep]/year,v_stats[0:istep,0],v_stats[0:istep,1]]).T,header='# t/year,min(v),max(v)')
+    np.savetxt(foldername+'T_stats.ascii',np.array([model_time[0:istep]/year,T_stats[0:istep,0],T_stats[0:istep,1]]).T,header='# t/year,min(T),max(T)')
+    np.savetxt(foldername+'dt_stats.ascii',np.array([model_time[0:istep]/year,dt_stats[0:istep]]).T,header='# t/year,dt')
+    np.savetxt(foldername+'vsurf.ascii',np.array([model_time[0:istep]/year,vsurf[0:istep]]).T,header='# t/year,vsurf')
+    np.savetxt(foldername+'vsurfmax.ascii',np.array([model_time[0:istep]/year,vsurfmax[0:istep]]).T,header='# t/year,vsurf')
 
     if istep>0:
-       np.savetxt('dETdt.ascii',np.array([model_time[1:istep]/year,  ((ET[1:istep]-ET[0:istep-1])/dt)   ]).T,header='# t/year,ET')
+       np.savetxt(foldername+'dETdt.ascii',np.array([model_time[1:istep]/year,  ((ET[1:istep]-ET[0:istep-1])/dt)   ]).T,header='# t/year,ET')
 
     print("output stats: %.3f s" % (clock.time() - start))
 

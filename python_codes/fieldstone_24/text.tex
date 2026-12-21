@@ -14,14 +14,23 @@
 \par\noindent\rule{\textwidth}{0.4pt}
 
 Part of this work originates in the MSc thesis of T. Weir (2018).
+ALA and TALA were implemented during the BSc thesis of Lou van der Grinten (2026).
 
 \par\noindent\rule{\textwidth}{0.4pt}
 
-Last revision: Feb. 6th, 2026.
+Last revision: December 30th, 2026.
 
 \par\noindent\rule{\textwidth}{0.4pt}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+ToDo: 
+
+- Crank-Nicolson ?
+
+- iterations to steady state ?
+
+- 
 
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -62,7 +71,8 @@ The full set of equations we wish to solve is given by
 
 \begin{eqnarray}
 -\vec\nabla \cdot \left[2\eta \dot{\bm \varepsilon}^d(\vec{\upnu}) \right] 
-+ \vec\nabla p &=& \rho_0 \left((1 - \alpha(T-T_0) + \beta_T p \right) \vec{g} 
++ \vec\nabla p &=& \overline{\rho} \left((1 - \alpha(T-\overline{T}) 
++ \beta_T (p-\overline{p}) \right) \vec{g} 
 \quad\quad \textrm{in $\Omega$}  \label{eq:stokes-1a_} \\
 \vec\nabla \cdot \vec{\upnu} + \frac{1}{\rho} \vec{\upnu} \cdot {\vec\nabla}\rho&=&0 
 \quad\quad  \textrm{in $\Omega$}   \label{eq:stokes-2a_} \\
@@ -78,7 +88,6 @@ Note that this presupposes that the density is not zero anywhere in the domain, 
 is a reasonable assumption (true vacuum does not exist after all, and certainly not in 
 the Earth's mantle!).
 
-{\color{red} should be p-p0 in rhs }
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{The numerics}
@@ -109,9 +118,16 @@ the following system:
 Where $\K$ is the stiffness matrix, $\G$ is the discrete gradient operator, 
 $\G^T$ is the discrete divergence operator, $\vec{\cal V}$ the velocity vector, 
 $\vec{\cal P}$ the pressure vector.
+
+Remember that because the definition of $\G$ contains a minus sign 
+we actually start from the negative expression of the mass conservation 
+equation so as not to obtain $-\G$ in the lower left block of the matrix. 
+Naturally this also introduces a minus sign in $\Z$.
+
 Note that the term $\Z\cdot \vec{\cal V}$ derives from the 
 term $\vec\upnu \cdot \vec{\nabla} \rho$ in the continuity equation
-(see \stone~23) and that the term $\W$ derives from the term $\rho_0 \beta_T p$ in the momentum equation.
+(see \stone~23) and that the term $\W$ derives from the term $\rho_0 \beta_T (p-\overline{p})$ 
+in the momentum equation.
 
 As nicely explained in the step 32 of 
 deal.II\footnote{https://www.dealii.org/9.0.0/doxygen/deal.II/step\_32.html},
@@ -135,12 +151,11 @@ the $\G$ block, it is then scaled as follows: $\G'=\frac{\eta}{L}\G$ so that we 
 \]
 After the solve phase, we recover the real pressure with $\vec{\cal P}=\frac{\eta}{L} \vec{\cal P}'$.
 
-{\color{red} adapt notes since I should scale $\W$ and $\Z$ too}.
-{\color{red} $h$ should be caled too !!!!!!!!!!!!!!!} 
+{\color{red} adapt notes since I should scale $h$, $\W$ and $\Z$ too}.
 
-Each block $\K$, $\G$ , $\Z$ and vectors $f$ and $h$ are built separately 
-in the code and assembled into 
-the matrix $\A$ and vector $rhs$ afterwards. $\A$ and $rhs$ are then passed to the solver. 
+Elemental matrices $\K$, $\G$ , $\Z$ and vectors $f$ and $h$ are built separately 
+and assembled into the matrix $\A_{fem}$ and vector $b_{fem}$ afterwards. 
+$\A$ and $rhs$ are then passed to the solver. 
 We will see later that there are alternatives to solve this approach which do not require to 
 build the full Stokes matrix $\A$. 
 
@@ -150,6 +165,8 @@ the matrix $\A$ retains the same structure as in the incompressible case. This i
 how it is implemented in ASPECT, see also appendix A of \textcite{lezh08} (2008). 
 This however requires more work since the rhs depends 
 on the solution and some form of iterations is needed. 
+Once can also be very pragmatic and argue that if small time-steps are taken {\it and}
+one only cares about the steady state then additional iterations can be done away with. 
 
 {\bf Remark 2}: Very often the adiabatic heating term  
 $\alpha T \left( \vec\upnu  \cdot \vec\nabla p \right)$ is simplified as follows (see ASPECT manual):
@@ -158,6 +175,40 @@ gradient of the total pressure (in other words, the gradient is dominated by the
 pressure), then $\vec\nabla p \simeq -\rho \vec{g}$ and then 
 $\alpha T \left( \vec\upnu \cdot \vec\nabla p \right) \simeq  
 -\alpha\rho T \vec{\upnu}\cdot \vec{g}$. We will however not be using this approximation in what follows.
+
+{\bf Remark 3}: $\phi$ is the shear heating defined as  
+$2\eta \dot{\bm \varepsilon}^d : \dot{\bm \varepsilon}^d$.
+In 'pure' 2d, the strain rate tensor is $2\times 2$ in size and then 
+\begin{lstlisting}
+exxq=np.dot(dNdx_V,u[icon_V[:,iel]])
+eyyq=np.dot(dNdy_V,v[icon_V[:,iel]])
+exyq=np.dot(dNdx_V,v[icon_V[:,iel]])*0.5+\
+     np.dot(dNdy_V,u[icon_V[:,iel]])*0.5
+
+exxqd=exxq-(exxq+eyyq)/3.
+eyyqd=eyyq-(exxq+eyyq)/3.
+exyqd=exyq
+Phiq=2*eta0*(exxqd**2+eyyqd**2+2*exyqd**2) 
+\end{lstlisting}
+However, in reality the deviatoric strain rate tensor has a non zero $zz$ component, so 
+that one should probably instead do:
+\begin{lstlisting}
+exxq=np.dot(dNdx_V,u[icon_V[:,iel]])
+eyyq=np.dot(dNdy_V,v[icon_V[:,iel]])
+exyq=np.dot(dNdx_V,v[icon_V[:,iel]])*0.5+\
+     np.dot(dNdy_V,u[icon_V[:,iel]])*0.5
+
+exxqd=exxq-(exxq+eyyq)/3.
+eyyqd=eyyq-(exxq+eyyq)/3.
+ezzqd=    -(exxq+eyyq)/3.
+exyqd=exyq
+Phiq=2*eta0*(exxqd**2+eyyqd**2+ezzqd**2+2*exyqd**2) 
+\end{lstlisting}
+What is the effect of this ?!
+
+
+\vspace{1cm}
+
 
 The following measurements are carried out:
 \begin{itemize}
@@ -199,6 +250,12 @@ The following measurements are carried out:
         #end for iq
     #end for iel
 \end{lstlisting}
+
+Remark: Lee (2013) and kilv10 report and average dimensionless temperature
+of 0.5. For me here I measure $<T>=2273.15K$, which, if divided by 
+$\Delta T=4000$ would not yield 0.5. Only if I compute the average 
+temperature in Celsius I get 0.5... food for thought.
+
 
 %-----------------------
 \item The total mass (\lstinline{mass}):
@@ -347,8 +404,59 @@ Nu=-\frac{1}{Lx}\frac{1}{\Delta T} \int_0^{L_x} \frac{\partial T(x,y=L_y)}{\part
         for ielx in range(0,nelx):
             if iely==nely-1: Nu[istep]-=dTdy_e[iel]*hx *Ly/(Lx*Delta_Temp)
 \end{lstlisting}
+
+
+%-----------------------
+\item The average surface velocity (\lstinline{vsurf}):
+Since $v=0$ on the top surface we compute it as follows:
+\[
+vsurf=\frac{1}{L_x} \int_0 ^{L_x} |u(x,y=L_y)| \; dx
+\]
+
+
+%-----------------------
+\item The maximum surface velocity (\lstinline{vsurfmax}):
+
+
 \end{itemize}
 
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Equations wrap up}
+
+
+
+Mass equation
+
+\begin{itemize}
+\item BA, EBA: incompressible flow.
+\item TALA, ALA: compressible, with the additional term 
+$\frac{1}{\overline{\rho}} \vec\upnu \cdot \vec\nabla \overline{\rho}$
+finding its way in the rhs or as a matrix $\Z$ added to $\G^T$.
+\end{itemize}
+
+Momentum equation:
+
+\begin{itemize}
+\item BA:
+\item EBA: 
+\item TALA: $\rho(T)$: this ends in the rhs 
+\item ALA: $\rho(p,T)$: this ends in the rhs or the pressure 
+term makes a contribution $\W$ to the $\G$ matrix
+\end{itemize}
+
+Energy equation
+
+according to kilv10 $\overline{p}$ to be used in
+adiabatic heating term , leading to using $\overline{\rho} \vec{g}$
+instead $\vec\nabla \overline{p}$.
+
+\begin{itemize}
+\item BA: density term in lhs is $rho_0$
+\item EBA: density term in lhs is $rho_0$, visc diss and adiabatic term in rhs
+\item TALA: 
+\item ALA: 
+\end{itemize}
 
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -701,7 +809,7 @@ the density uses a reference temperature $T_0$ which too will influence the solu
 without being present in the controlling $Ra$ and $Di$ numbers!!
 In light thereof, it will be very difficult to recover the values of King et al for EBA!
 I remember the ASPECT authors struggling with the same issue when attempting to 
-replicate the same benchmark. I should dig in the ASPECT cookbooks. 
+replicate the same benchmark. 
 
 \vspace{3cm}
 
@@ -720,17 +828,15 @@ ToDo:
 \begin{itemize}
 \item heat flux is at the moment elemental, so Nusselt and heat flux 
 on boundaries measurements not as accurate as could be.
-\item implement steady state detection
 \item velocity average at surface
 \item non dimensional heat flux at corners \cite{blbc89} 
 \item depth-dependent viscosity (case 2 of \cite{blbc89})
-\item run Ra=1e6 for BA
 \end{itemize}
 
 
 \newpage
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section*{NEW Results - Q2Q1 - BA - Ra=1e4 CFL=0.75}
+\section*{Results - Q2Q1 - BA - Ra=1e4 CFL=0.5}
 
 Note that the $\upnu_{rms}$ is normalised with the reference velocity
 above and can therefore be compared to the value in \textcite{blbc89}.
@@ -747,7 +853,10 @@ above and can therefore be compared to the value in \textcite{blbc89}.
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/velocity_stats.pdf}\\
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/viscous_dissipation.pdf}
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/vrms_adim.pdf}
-\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/work_against_gravity.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/work_against_gravity.pdf}\\
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/vsurf_adim.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/vsurfmax_adim.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e4/Tavrg_adim.pdf}\\
 \end{center}
 
 
@@ -766,7 +875,7 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 
 \newpage
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section*{NEW Results - Q2Q1 - BA - Ra=1e5 CFL=0.75}
+\section*{Results - Q2Q1 - BA - Ra=1e5 CFL=0.75}
 
 Note that the $\upnu_{rms}$ is normalised with the reference velocity
 above and can therefore be compared to the value in \textcite{blbc89}.
@@ -796,7 +905,7 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 
 \newpage
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section*{NEW Results - Q2Q1 - BA - Ra=1e6 CFL=0.75}
+\section*{Results - Q2Q1 - BA - Ra=1e6 CFL=0.75}
 
 \begin{center}
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/BA_1e6/adiabatic_heating.pdf}
@@ -828,7 +937,7 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 
 \newpage
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section*{NEW Results - Q2Q1 - EBA - Ra=1e4 CFL=0.75}
+\section*{Results - Q2Q1 - EBA - Ra=1e4 CFL=0.75}
 
 \begin{center}
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/adiabatic_heating.pdf}
@@ -842,7 +951,10 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/velocity_stats.pdf}\\
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/viscous_dissipation.pdf}
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/vrms_adim.pdf}
-\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/work_against_gravity.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/work_against_gravity.pdf}\\
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/vsurf_adim.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/vsurfmax_adim.pdf}
+\includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e4/Tavrg_adim.pdf}\\
 \end{center}
 
 
@@ -854,7 +966,7 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 
 \newpage
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section*{NEW Results - Q2Q1 - EBA - Ra=1e6 CFL=0.75}
+\section*{Results - Q2Q1 - EBA - Ra=1e6 CFL=0.75}
 
 \begin{center}
 \includegraphics[width=5cm]{python_codes/fieldstone_24/RESULTS/EBA_1e6/adiabatic_heating.pdf}
@@ -879,154 +991,55 @@ Is viscous dissipation equal to the work against gravity (see Eq.~\eqref{ba003})
 \end{center}
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 \newpage
-..
-\newpage
-%-------------------------------------------------------
-\subsection*{results - BA - $Ra=10^4$}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Results - Q2Q1 - TALA - Ra=1e4, CFL=0.75}
 
-These results were obtained with a 64x64 resolution, and CFL number of 1. Steady state was reached 
-after about 1250 timesteps.
+Dec 18th. 2026
 
 \begin{center}
-(a)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/EK}
-(b)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/ET}
-(c)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/EG}\\
-(d)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/Tavrg}
-(e)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/T_stats}
-(f)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/vel_stats}\\
-(g)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/adiabatic_heating}
-(h)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/viscous_dissipation}
-(i)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/work_grav}\\
-(j)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/heat_flux}
-(k)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/vrms}
-(l)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_104/Nu}\\
-(l)\includegraphics[width=7cm]{python_codes/fieldstone_24/BA_104/conservation1}
-(m)\includegraphics[width=7cm]{python_codes/fieldstone_24/BA_104/conservation2}\\
-AH: adiabatic heating, VD: viscous dissipation, HF: heat flux, WG: work against gravity
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/Nu.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/vrms_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/Tavrg_adim.pdf}\\
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/vsurf_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/vsurfmax_adim.pdf}\\
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/viscous_dissipation_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/work_against_gravity_adim.pdf}\\
+\includegraphics[width=10cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/profile_T.pdf}
+\includegraphics[width=10cm]{python_codes/fieldstone_24/RESULTS/TALA_1e4/convergence.pdf}
 \end{center}
 
-Eq.(\ref{ba005}) is verified by (l) and Eq.(\ref{ba003}) is verified by (m).
-
+influence of Tsurf ?!?!
 
 \newpage
-%-------------------------------------------------------
-\subsection*{results - BA - $Ra=10^5$}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Results - Q2Q1 - ALA - Ra=1e4, CFL=0.75}
 
-These results were obtained with a 64x64 resolution, and CFL number of 1. Steady state was reached 
-after about 1250 timesteps.
-
-\begin{center}
-(a)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/EK}
-(b)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/ET}
-(c)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/EG}\\
-(d)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/Tavrg}
-(e)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/T_stats}
-(f)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/vel_stats}\\
-(g)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/adiabatic_heating}
-(h)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/viscous_dissipation}
-(i)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/work_grav}\\
-(j)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/heat_flux}
-(k)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/vrms}
-(l)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/BA_105/Nu}\\
-(l)\includegraphics[width=7cm]{python_codes/fieldstone_24/BA_105/conservation1}
-(m)\includegraphics[width=7cm]{python_codes/fieldstone_24/BA_105/conservation2}\\
-AH: adiabatic heating, VD: viscous dissipation, HF: heat flux, WG: work against gravity
-\end{center}
-
-Eq.(\ref{ba005}) is verified by (l) and Eq.(\ref{ba003}) is verified by (m).
-
-%\newpage
-%-------------------------------------------------------
-%\subsection*{results - BA - $Ra=10^6$}
-
-\newpage
-%-------------------------------------------------------
-\subsection*{results - EBA - $Ra=10^4$}
-
-These results were obtained with a 64x64 resolution, and CFL number of 1. Steady state was reached 
-after about 2500 timesteps 
+Dec 20th. 2026
 
 \begin{center}
-(a)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/EK}
-(b)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/ET}
-(c)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/EG}\\
-(d)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/Tavrg}
-(e)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/T_stats}
-(f)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/vel_stats}\\
-(g)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/adiabatic_heating}
-(h)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/viscous_dissipation}
-(i)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/work_grav}\\
-(j)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/heat_flux}
-(k)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/vrms}
-(l)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_104/Nu}\\
-(l)\includegraphics[width=7cm]{python_codes/fieldstone_24/EBA_104/conservation1}
-(m)\includegraphics[width=7cm]{python_codes/fieldstone_24/EBA_104/conservation2}\\
-AH: adiabatic heating, VD: viscous dissipation, HF: heat flux, WG: work against gravity
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/Nu.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/vrms_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/Tavrg_adim.pdf}\\
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/vsurf_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/vsurfmax_adim.pdf}\\
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/viscous_dissipation_adim.pdf}
+\includegraphics[width=5.7cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/work_against_gravity_adim.pdf}\\
+\includegraphics[width=10cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/profile_T.pdf}
+\includegraphics[width=10cm]{python_codes/fieldstone_24/RESULTS/ALA_1e4/convergence.pdf}
 \end{center}
 
-Eq.(\ref{ba005}) is verified by (l) and Eq.(\ref{ba003}) is verified by (m).
 
 
-\newpage
-%-------------------------------------------------------
-\subsection*{results - EBA - $Ra=10^5$}
 
-These results were obtained with a 64x64 resolution, and CFL number of 1. Simulation 
- was stopped after about 4300 timesteps. 
 
-\begin{center}
-(a)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/EK}
-(b)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/ET}
-(c)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/EG}\\
-(d)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/Tavrg}
-(e)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/T_stats}
-(f)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/vel_stats}\\
-(g)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/adiabatic_heating}
-(h)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/viscous_dissipation}
-(i)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/work_grav}\\
-(j)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/heat_flux}
-(k)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/vrms}
-(l)\includegraphics[width=4.5cm]{python_codes/fieldstone_24/EBA_105/Nu}\\
-(l)\includegraphics[width=7cm]{python_codes/fieldstone_24/EBA_105/conservation1}
-(m)\includegraphics[width=7cm]{python_codes/fieldstone_24/EBA_105/conservation2}\\
-AH: adiabatic heating, VD: viscous dissipation, HF: heat flux, WG: work against gravity
-\end{center}
+
+
+
+
+
+
+
 
 
 \newpage
