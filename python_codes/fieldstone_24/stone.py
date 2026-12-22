@@ -7,7 +7,7 @@ from scipy.sparse import csr_matrix,lil_matrix
 
 ###############################################################################
 
-formulation='EBA'
+formulation='ALA'
 
 ###############################################################################
 
@@ -141,17 +141,21 @@ ndof_V=2           # number of velocity degrees of freedom per node
 
 # allowing for argument parsing through command line
 if int(len(sys.argv) == 6):
-   nelx = int(sys.argv[1])
-   nely = int(sys.argv[2])
-   visu = int(sys.argv[3])
-   Ra   = float(sys.argv[4])
-   Di   = float(sys.argv[5])
+   nelx   = int(sys.argv[1])
+   nely   = int(sys.argv[2])
+   visu   = int(sys.argv[3])
+   hcapa0 = float(sys.argv[4])
+   eta0   = float(sys.argv[5])
 else:
-   nelx = 16
+   nelx = 12
    nely = nelx
    visu = 0
-   Ra   = 1e4   # Rayleigh number
-   Di   = 0.25  # dissipation number
+   hcapa0=1250.   #  Di=0.25 
+   #hcapa0=625.   #  Di=0.5 
+   #hcapa0=312.5. #  Di=1.0 
+   eta0=3.75e23   #  Ra=1e4
+   #eta0=3.75e22  #  Ra=1e5
+   #eta0=3.75e21  #  Ra=1e6
    
 
 nel=nelx*nely                       # number of elements, total
@@ -167,9 +171,10 @@ Nfem_T=nn_V                         # number of T dofs
 
 Lx=1000e3
 Ly=1000e3
+
 rho0=4000                # reference density
+alpha0=3.125e-5          # thermal expansion
 kappa=1e-6               # heat diffusivity
-hcapa0=1250.             # heat capacity
 hcond0=kappa*rho0*hcapa0 # thermal conductivity
 hprod=0                  # heat production coeff
 g0=10                    # gravity magnitude
@@ -180,9 +185,6 @@ gamma0=1                 # Gruneisen parameter
 Tsurf=1400+TKelvin       # adiab surf temp anchor
 
 tol_ss=1e-8 # steady state tolerance
-
-eta0=3.75e23
-alpha0=3.125e-5
 
 Di = alpha0 * g0 * Ly / hcapa0
 Ra = alpha0 * rho0 * g0 * ( Ly**3 ) * Delta_Temp / kappa / eta0
@@ -195,7 +197,7 @@ refPress=eta0*hcond0/rho0/hcapa0/Ly**2
 l0=1./(alpha0*g0/gamma0/hcapa0)
 
 K_T=gamma0*rho0*hcapa0/alpha0 # isothermal compressibility
-betaP=1./K_T                  # isothermal compressibility (Pa^-1) 
+betaP=1./K_T                  # isothermal incompressibility (Pa^-1) 
 
 print("Ra %e " % Ra)
 print("Di %e " % Di)
